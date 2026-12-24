@@ -1,0 +1,29 @@
+#pragma once
+
+#include <lattice/lattice.h>
+
+namespace theme {
+constexpr LatColor BACKGROUND = lat_rgb(0x0A0A0A);
+constexpr LatColor HAIRLINE = lat_rgb(0x252525);
+constexpr LatColor SURFACE = lat_rgb(0x141414);
+constexpr LatColor TAB_ACTIVE = lat_rgb(0x050505);
+constexpr LatColor HOVER = lat_rgb(0x1E1E1E);
+constexpr LatColor TEXT = lat_rgb(0xE8E8EC);
+constexpr LatColor MUTED = lat_rgb(0x77777D);
+constexpr LatColor DISABLED = lat_rgb(0x45454A);
+constexpr LatColor PANEL = lat_rgb(0x121212);
+constexpr LatColor SYNTAX[] = {lat_rgb(0xBCBEC4), lat_rgb(0xCF8E6D), lat_rgb(0x6AAB73), lat_rgb(0x2AACB8),
+                               lat_rgb(0x7A7E85), lat_rgb(0xB3AE60), lat_rgb(0x56A8F5), lat_rgb(0xC77DBB)};
+constexpr LatColor SELECTION = lat_rgb(0x214283);
+constexpr float RADIUS = 6.0f;
+constexpr float BAR_H = 38.0f;
+constexpr float CAPTION_W = 46.0f;
+constexpr float TAB_W = 180.0f;
+constexpr float TABS_X = 72.0f;
+constexpr float MIN_SIDEBAR = 160.0f;
+constexpr float ROW_H = 28.0f;
+constexpr float LINE_H = 18.0f;
+constexpr float TREE_TOP = BAR_H + 1;
+constexpr float TOP = BAR_H * 2 + 1;
+}
+

@@ -1,0 +1,266 @@
+#include "app.h"
+
+#include <algorithm>
+#include <cmath>
+
+bool sidebar_visible(const App& a) { return a.project.is_jar && !a.project.files.empty(); }
+float tab_bar_x(const App& a) { return sidebar_visible(a) ? a.sidebar_w + 1 : 0.0f; }
+float tabs_x(const App& a) { return tab_bar_x(a) + theme::TABS_X; }
+Rect menu_rect(const App& a) { return {8, 6, a.file_menu ? 36.0f : 30.0f, 26}; }
+Rect back_rect(const App& a) { return {tab_bar_x(a) + 8, theme::BAR_H + 7, 26, 24}; }
+Rect forward_rect(const App& a) { return {tab_bar_x(a) + 38, theme::BAR_H + 7, 26, 24}; }
+Rect tab_rect(const App& a, int i) { return {tabs_x(a) + i * theme::TAB_W - a.tab_scroll, theme::BAR_H, theme::TAB_W, theme::BAR_H}; }
+Rect close_rect(const Rect& tab) { return {tab.x + tab.w - 26, tab.y + 9, 20, 20}; }
+
+float tab_view_w(const App& a) { return std::max(0.0f, a.gfx.width_dip() - tabs_x(a)); }
+float max_tab_scroll(const App& a) { return std::max(0.0f, a.tabs.size() * theme::TAB_W - tab_view_w(a)); }
+const SourceFile& tab_file(const App& a, int i) { return a.project.files[a.tabs[i]]; }
+std::wstring stem(const std::wstring& name);
+std::wstring tab_label(const std::wstring& name) {
+  constexpr size_t MAX = 20;
+  return name.size() > MAX ? name.substr(0, MAX - 3) + L"..." : name;
+}
+Rect new_file_rect(const App& a) {
+  float left = sidebar_visible(a) ? a.sidebar_w : 0.0f;
+  return {left + (a.gfx.width_dip() - left - 132) * 0.5f, (a.gfx.height_dip() - 36) * 0.5f, 132, 36};
+}
+float tree_h(const App& a) { return a.gfx.height_dip() - theme::TREE_TOP; }
+float view_h(const App& a) { return a.gfx.height_dip() - theme::TOP; }
+
+Rect item_rect(const App& a, int i) { return {a.popup_x + 5, a.popup_y + 5 + i * ITEM_H, 160, ITEM_H}; }
+Rect drop_zone() { return {8, 6, 170, 38 + 3 * ITEM_H}; }
+int item_count(const App& a) { return a.popup == Popup::Tab ? 4 : 3; }
+bool item_enabled(const App& a, int i) {
+  if (a.popup == Popup::Tab) { return true; }
+  if (i == 0) { return !a.loading; }
+  if (a.project.files.empty()) { return false; }
+  return i == 2 || (a.project.is_jar && !a.saving);
+}
+
+Target hit_test(const App& a, float x, float y) {
+  if (a.popup != Popup::None) {
+    for (int i = 0; i < item_count(a); ++i) {
+      if (item_rect(a, i).contains(x, y)) { return {Part::Item, i}; }
+    }
+  }
+  if (menu_rect(a).contains(x, y)) { return {Part::Menu}; }
+  if (a.tabs.empty() && !a.loading && new_file_rect(a).contains(x, y)) { return {Part::NewFile}; }
+  if (a.project.files.empty()) { return {}; }
+  if (sidebar_visible(a) && y > theme::BAR_H) {
+    if (std::fabs(x - a.sidebar_w) <= 4) { return {Part::Splitter}; }
+    if (x < a.sidebar_w && y >= theme::TREE_TOP) {
+      int row = int((y - theme::TREE_TOP + a.tree_scroll) / theme::ROW_H);
+      if (row < int(a.rows.size())) { return {Part::Row, row}; }
+    }
+  }
+  if (back_rect(a).contains(x, y)) { return {Part::Back}; }
+  if (forward_rect(a).contains(x, y)) { return {Part::Forward}; }
+  if (x >= tabs_x(a)) {
+    for (int i = 0; i < int(a.tabs.size()); ++i) {
+      Rect tab = tab_rect(a, i);
+      if (tab.contains(x, y)) { return {close_rect(tab).contains(x, y) ? Part::CloseTab : Part::Tab, i}; }
+    }
+  }
+  if (a.active >= 0 && y >= theme::TOP && x >= tab_bar_x(a)) { return {Part::Code}; }
+  return {};
+}
+
+void hairline(App& a, float x, float y, float w, float h) {
+  float px = 1.0f / a.dpi;
+  a.gfx.draw_rect(x, y, w > 0 ? w : px, h > 0 ? h : px, theme::HAIRLINE);
+}
+
+void icon_button(App& a, const Rect& r, const std::string& icon, Part part, bool filled = false) {
+  if (a.hover.part == part) { a.gfx.draw_rect(r.x, r.y, r.w, r.h, theme::HOVER, theme::RADIUS); }
+  else if (filled) { a.gfx.draw_rect(r.x, r.y, r.w, r.h, theme::SURFACE, theme::RADIUS); }
+  a.gfx.draw_svg(icon.c_str(), r.x + (r.w - 16) * 0.5f, r.y + (r.h - 16) * 0.5f, 16, theme::TEXT);
+}
+
+void draw_topbar(App& a) {
+  Rect menu = menu_rect(a);
+  if (a.file_menu) {
+    if (a.hover.part == Part::Menu) { a.gfx.draw_rect(menu.x, menu.y, menu.w, menu.h, theme::HOVER, theme::RADIUS); }
+    a.gfx.draw_text(L"File", menu.x, menu.y, menu.w, menu.h, 12.5f, theme::TEXT, LatWeight::Medium, LatAlign::Center);
+  } else {
+    icon_button(a, menu, a.icons.menu, Part::Menu);
+    if (sidebar_visible(a)) {
+      a.gfx.draw_text(a.project.name, menu.x + menu.w + 8, 0, 360, theme::BAR_H, 12.5f, theme::TEXT, LatWeight::Regular);
+    }
+  }
+  hairline(a, 0, theme::BAR_H, a.gfx.width_dip(), 0);
+}
+
+void draw_tabs(App& a) {
+  float bar_x = tab_bar_x(a);
+  float start = tabs_x(a);
+  float view_w = tab_view_w(a);
+  icon_button(a, back_rect(a), a.icons.back, Part::Back, true);
+  icon_button(a, forward_rect(a), a.icons.forward, Part::Forward, true);
+  hairline(a, start, theme::BAR_H, 0, theme::BAR_H);
+
+  a.gfx.push_clip(start + 1, theme::BAR_H + 1, std::max(0.0f, view_w - 1), theme::BAR_H - 1);
+  for (int i = 0; i < int(a.tabs.size()); ++i) {
+    Rect tab = tab_rect(a, i);
+    bool hovered = (a.hover.part == Part::Tab || a.hover.part == Part::CloseTab) && a.hover.tab == i;
+    if (i == a.active) {
+      a.gfx.draw_rect(tab.x, tab.y, tab.w, tab.h, theme::TAB_ACTIVE);
+      hairline(a, tab.x, tab.y, 0, tab.h);
+    }
+    bool pinned = a.pinned.contains(a.tabs[i]);
+    a.gfx.push_clip(tab.x + 12, tab.y, tab.w - (pinned ? 58 : 42), tab.h);
+    a.gfx.draw_text(tab_label(tab_file(a, i).kind ? stem(tab_file(a, i).name) : tab_file(a, i).name), tab.x + 12, tab.y, 600, tab.h, 12.0f, i == a.active ? theme::TEXT : theme::MUTED);
+    a.gfx.pop_clip();
+    if (pinned) {
+      float width = a.gfx.measure_text(tab_label(tab_file(a, i).kind ? stem(tab_file(a, i).name) : tab_file(a, i).name), 12.0f);
+      a.gfx.draw_svg(a.icons.pin.c_str(), tab.x + 18 + std::min(width, tab.w - 58), tab.y + 13, 12, theme::MUTED);
+    }
+    if (hovered) {
+      Rect close = close_rect(tab);
+      if (a.hover == Target{Part::CloseTab, i}) {
+        a.gfx.draw_rect(close.x, close.y, close.w, close.h, theme::HAIRLINE, theme::RADIUS);
+      }
+      a.gfx.draw_svg(a.icons.close.c_str(), close.x + 4, close.y + 4, 12, theme::MUTED);
+    }
+    hairline(a, tab.x + tab.w, tab.y, 0, tab.h);
+  }
+  a.gfx.pop_clip();
+  hairline(a, bar_x, theme::BAR_H * 2, a.gfx.width_dip() - bar_x, 0);
+}
+
+std::wstring stem(const std::wstring& name) { return name.substr(0, name.rfind(L'.')); }
+
+const std::string& kind_icon(const App& a, const std::string& kind) {
+  if (kind == "interface") { return a.icons.interface_type; }
+  if (kind == "enum") { return a.icons.enum_type; }
+  if (kind == "record") { return a.icons.record; }
+  if (kind == "annotation") { return a.icons.annotation; }
+  if (kind == "abstract") { return a.icons.abstract_class; }
+  if (kind == "exception") { return a.icons.exception; }
+  return a.icons.klass;
+}
+
+void draw_tree(App& a) {
+  a.gfx.push_clip(0, theme::TREE_TOP, a.sidebar_w, tree_h(a));
+  for (int i = int(a.tree_scroll / theme::ROW_H); i < int(a.rows.size()); ++i) {
+    float y = theme::TREE_TOP + i * theme::ROW_H - a.tree_scroll;
+    if (y > a.gfx.height_dip()) { break; }
+    const TreeRow& row = a.rows[i];
+    if (a.hover == Target{Part::Row, i}) {
+      a.gfx.draw_rect(0, y, a.sidebar_w, theme::ROW_H, theme::HOVER);
+    }
+    float x = 12 + row.depth * 16.0f;
+    bool open = a.open_dirs.contains(row.path);
+    if (row.file < 0) {
+      a.gfx.draw_svg((open ? a.icons.down : a.icons.right).c_str(), x, y + 7, 14, theme::MUTED);
+    }
+    const char* kind = row.file >= 0 ? a.project.files[row.file].kind : nullptr;
+    if (kind) {
+      a.gfx.draw_svg_colored(kind_icon(a, kind).c_str(), x + 18, y + 6, 16);
+    } else {
+      const std::string& icon = row.file >= 0 ? a.icons.file : open ? a.icons.folder_open : a.icons.folder;
+      a.gfx.draw_svg(icon.c_str(), x + 18, y + 6, 16, theme::MUTED);
+    }
+    a.gfx.draw_text(kind ? stem(row.label) : row.label, x + 40, y, 600, theme::ROW_H, 13.0f, theme::TEXT);
+  }
+  a.gfx.pop_clip();
+}
+
+void draw_code(App& a) {
+  float left = sidebar_visible(a) ? a.sidebar_w + 1 : 0.0f;
+  const auto& lines = tab_file(a, a.active).lines;
+  float height = line_height(a);
+  float gutter = 60 * a.zoom;
+  a.gfx.push_clip(left, theme::TOP, a.gfx.width_dip() - left, view_h(a));
+  draw_selection(a);
+  for (int i = int(a.code_scroll / height); i < int(lines.size()); ++i) {
+    float y = theme::TOP + i * height - a.code_scroll;
+    if (y > a.gfx.height_dip()) { break; }
+    a.gfx.draw_text(std::to_wstring(i + 1), left, y, gutter - 16 * a.zoom, height, 12.0f * a.zoom, theme::MUTED,
+                    LatWeight::Regular, LatAlign::Trailing, LatFont::Mono);
+    for (const Span& span : lines[i]) {
+      a.gfx.draw_text(span.text, left + gutter + span.column * a.char_w, y, 0, height, 12.5f * a.zoom,
+                      theme::SYNTAX[int(span.token)], LatWeight::Regular, LatAlign::Leading, LatFont::Mono);
+    }
+  }
+  float total = lines.size() * height;
+  if (total > view_h(a) && (a.show_code_scroll || a.near_code_scroll)) {
+    float thumb = std::max(24.0f, view_h(a) * view_h(a) / total);
+    float y = theme::TOP + (view_h(a) - thumb) * a.code_scroll / (total - view_h(a));
+    a.gfx.draw_rect(a.gfx.width_dip() - 6, y, 3, thumb, theme::MUTED.opacity(0.5f), 1.5f);
+  }
+  a.gfx.pop_clip();
+}
+
+void draw_workspace(App& a) {
+  if (!a.project.files.empty()) {
+    draw_tabs(a);
+    if (sidebar_visible(a)) {
+      draw_tree(a);
+      hairline(a, a.sidebar_w, theme::BAR_H, 0, a.gfx.height_dip() - theme::BAR_H);
+    }
+    if (a.active >= 0 && !a.loading) { draw_code(a); }
+  }
+  Rect r = new_file_rect(a);
+  if (a.loading) {
+    a.gfx.draw_text(L"Decompiling\u2026", r.x, r.y, r.w, r.h, 13.0f, theme::MUTED, LatWeight::Regular, LatAlign::Center);
+  } else if (a.tabs.empty()) {
+    a.gfx.draw_rect(r.x, r.y, r.w, r.h, a.hover.part == Part::NewFile ? theme::HOVER : theme::SURFACE, theme::RADIUS);
+    a.gfx.draw_svg(a.icons.plus.c_str(), r.x + 24, r.y + 10, 16, theme::TEXT);
+    a.gfx.draw_text(L"New file", r.x + 48, r.y, 80, r.h, 13.0f, theme::TEXT);
+  }
+}
+
+void draw_caption_buttons(App& a) {
+  float x = a.gfx.width_dip() - theme::CAPTION_W * 3;
+  bool active = GetForegroundWindow() == a.hwnd;
+  auto draw = [&](LRESULT id, const wchar_t* glyph) {
+    bool is_close = id == HTCLOSE;
+    bool hot = a.hover_caption == id || a.pressed_caption == id;
+    if (a.pressed_caption == id) {
+      a.gfx.draw_rect(x, 0, theme::CAPTION_W, theme::BAR_H, lat_rgb(is_close ? 0xB3271A : 0x202022));
+    } else if (hot) {
+      a.gfx.draw_rect(x, 0, theme::CAPTION_W, theme::BAR_H, lat_rgb(is_close ? 0xC42B1C : 0x272729));
+    }
+    LatColor fg = is_close && hot ? lat_rgb(0xFFFFFF) : active ? theme::TEXT : lat_rgb(0x707075);
+    a.gfx.draw_text(glyph, x, 0, theme::CAPTION_W, theme::BAR_H, 10.0f, fg,
+                    LatWeight::Regular, LatAlign::Center, LatFont::Icon);
+    x += theme::CAPTION_W;
+  };
+  draw(HTMINBUTTON, L"\uE921");
+  draw(HTMAXBUTTON, IsZoomed(a.hwnd) ? L"\uE923" : L"\uE922");
+  draw(HTCLOSE, L"\uE8BB");
+}
+
+void draw_popup(App& a) {
+  if (a.popup == Popup::None) { return; }
+  const wchar_t* file_items[] = {L"Open file", a.saving ? L"Saving\u2026" : L"Save as zip", L"Close"};
+  bool pinned = a.popup == Popup::Tab && a.pinned.contains(a.tabs[a.popup_tab]);
+  const wchar_t* tab_items[] = {L"Close", L"Close Right", L"Close Left", pinned ? L"Unpin tab" : L"Pin tab"};
+  const wchar_t** labels = a.popup == Popup::Tab ? tab_items : file_items;
+  float height = item_count(a) * ITEM_H;
+  a.gfx.draw_rect(a.popup_x, a.popup_y, 170, height + 10, theme::HAIRLINE, 8);
+  a.gfx.draw_rect(a.popup_x + 1, a.popup_y + 1, 168, height + 8, theme::PANEL, 7);
+  for (int i = 0; i < item_count(a); ++i) {
+    Rect r = item_rect(a, i);
+    bool enabled = item_enabled(a, i);
+    if (enabled && a.hover == Target{Part::Item, i}) { a.gfx.draw_rect(r.x, r.y, r.w, r.h, theme::HOVER, theme::RADIUS); }
+    a.gfx.draw_text(labels[i], r.x + 10, r.y, r.w, r.h, 12.5f, enabled ? theme::TEXT : theme::DISABLED);
+  }
+}
+
+void render(App& a) {
+  if (!a.gfx.is_ready()) { return; }
+  a.gfx.begin_frame(theme::BACKGROUND);
+  draw_workspace(a);
+  draw_topbar(a);
+  draw_caption_buttons(a);
+  draw_popup(a);
+  if (!IsZoomed(a.hwnd)) {
+    float w = a.gfx.width_dip(), h = a.gfx.height_dip();
+    hairline(a, 0, 0, w, 0);
+    hairline(a, 0, h - 1 / a.dpi, w, 0);
+    hairline(a, 0, 0, 0, h);
+    hairline(a, w - 1 / a.dpi, 0, 0, h);
+  }
+  a.gfx.end_frame(true);
+}
