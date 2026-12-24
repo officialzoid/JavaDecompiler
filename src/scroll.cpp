@@ -14,10 +14,14 @@ float track_length(const App& a, bool horizontal) {
 
 }
 
-float code_top(const App& a) { return theme::TOP + (a.search_open ? theme::SEARCH_H : 0.0f); }
+float code_top(const App& a) {
+  if (is_search_tab(a)) { return theme::TOP + project_search_h(a); }
+  return theme::TOP + (a.search_open ? theme::SEARCH_H : 0.0f);
+}
 
 float max_scroll(const App& a, bool horizontal) {
   if (a.active < 0) { return 0.0f; }
+  if (is_search_tab(a)) { return horizontal ? 0.0f : std::max(0.0f, a.ps.total_h + 16.0f - view_h(a)); }
   const auto& lines = tab_file(a, a.active).lines;
   if (!horizontal) { return std::max(0.0f, lines.size() * line_height(a) + 16 - view_h(a)); }
   size_t columns = 0;

@@ -17,14 +17,59 @@ struct Rect {
   bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-enum class Part { None, Menu, Back, Forward, Tab, CloseTab, Splitter, NewFile, Row, Item, Code, Search, Bar };
+enum class Part { None, Menu, Back, Forward, Tab, CloseTab, Splitter, NewFile, Row, Item, Code, Search, Bar, ProjectSearch, SearchCard, SearchCode };
 struct Match {
   int line = 0;
   int from = 0;
   int to = 0;
 };
-enum class Popup { None, File, Tab };
+struct SearchChunk {
+  int from = 0;
+  int to = 0;
+  float y = 0.0f;
+};
+struct SearchCard {
+  int file = -1;
+  bool open = true;
+  int first_match = 0;
+  int match_count = 0;
+  std::vector<SearchChunk> chunks;
+  float y = 0.0f;
+  float height = 0.0f;
+};
+struct IndexedFile {
+  int file = -1;
+  std::string path_lower;
+  std::string name_lower;
+  std::string text;
+  std::vector<uint32_t> line_starts;
+};
+struct ProjectSearch {
+  std::vector<IndexedFile> index;
+  bool indexed = false;
+  bool filters_open = true;
+  bool match_case = false;
+  bool whole_word = false;
+  bool use_regex = false;
+  bool bad_regex = false;
+  bool dirty_query = false;
+  int focus = -1;
+  std::wstring fields[3];
+  int anchor[3] = {};
+  int caret[3] = {};
+  float scroll_x[3] = {};
+  std::vector<Match> matches;
+  std::vector<SearchCard> cards;
+  std::set<int> collapsed;
+  int current = -1;
+  float scroll_y = 0.0f;
+  float total_h = 0.0f;
+  float layout_zoom = 0.0f;
+};
+enum class Popup { None, File, Tab, Tree };
+constexpr int SEARCH_TAB = -2;
 constexpr UINT_PTR DRAG_TIMER = 2;
+constexpr UINT_PTR PS_TIMER = 3;
 
 struct Pos {
   int line = 0;
@@ -44,7 +89,7 @@ struct Target {
 
 struct Icons {
   std::string menu, back, forward, close, plus, file, folder, folder_open, right, down;
-  std::string klass, interface_type, enum_type, record, annotation, abstract_class, exception, pin, match_case, whole_word, regex, left;
+  std::string klass, interface_type, enum_type, record, annotation, abstract_class, exception, pin, match_case, whole_word, regex, left, search, filter;
 };
 
 struct App {
@@ -58,6 +103,8 @@ struct App {
   float popup_x = 8.0f;
   float popup_y = 34.0f;
   int popup_tab = -1;
+  std::string popup_dir;
+  ProjectSearch ps;
   std::set<int> pinned;
   Pos anchor;
   Pos press;
@@ -138,3 +185,23 @@ void activate_search(App& a, int i);
 void search_char(App& a, wchar_t c);
 void search_key(App& a, WPARAM key);
 void draw_search(App& a);
+bool is_search_tab(const App& a, int index);
+bool is_search_tab(const App& a);
+float project_search_h(const App& a);
+void reset_project_search(App& a);
+void index_single_file(App& a, int file);
+void layout_project_search(App& a);
+void run_project_search(App& a);
+void step_project_match(App& a, int direction);
+int project_search_hit(const App& a, float x, float y);
+int project_search_card_hit(const App& a, float x, float y, bool& on_header);
+bool project_search_pick_line(const App& a, int card_idx, float y, int& file, int& line, int& from, int& to);
+void press_project_search(App& a, int field, float x, bool extend);
+void activate_project_search(App& a, int id);
+void project_search_char(App& a, wchar_t c);
+void project_search_key(App& a, WPARAM key);
+void toggle_search_card(App& a, int card_idx);
+void draw_project_search(App& a);
+std::wstring stem(const std::wstring& name);
+const std::string& kind_icon(const App& a, const std::string& kind);
+void hairline(App& a, float x, float y, float w, float h);

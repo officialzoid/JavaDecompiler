@@ -15,7 +15,6 @@ Rect close_rect(const Rect& tab) { return {tab.x + tab.w - 26, tab.y + 9, 20, 20
 float tab_view_w(const App& a) { return std::max(0.0f, a.gfx.width_dip() - tabs_x(a)); }
 float max_tab_scroll(const App& a) { return std::max(0.0f, a.tabs.size() * theme::TAB_W - tab_view_w(a)); }
 const SourceFile& tab_file(const App& a, int i) { return a.project.files[a.tabs[i]]; }
-std::wstring stem(const std::wstring& name);
 std::wstring tab_label(const std::wstring& name) {
   constexpr size_t MAX = 20;
   return name.size() > MAX ? name.substr(0, MAX - 3) + L"..." : name;
@@ -29,9 +28,10 @@ float view_h(const App& a) { return a.gfx.height_dip() - code_top(a); }
 
 Rect item_rect(const App& a, int i) { return {a.popup_x + 5, a.popup_y + 5 + i * ITEM_H, 160, ITEM_H}; }
 Rect drop_zone() { return {8, 6, 170, 38 + 3 * ITEM_H}; }
-int item_count(const App& a) { return a.popup == Popup::Tab ? 4 : 3; }
+int item_count(const App& a) { return a.popup == Popup::Tab ? 4 : a.popup == Popup::Tree ? 1 : 3; }
 bool item_enabled(const App& a, int i) {
   if (a.popup == Popup::Tab) { return true; }
+  if (a.popup == Popup::Tree) { return !a.project.files.empty() && !a.loading; }
   if (i == 0) { return !a.loading; }
   if (a.project.files.empty()) { return false; }
   return i == 2 || (a.project.is_jar && !a.saving);
@@ -60,6 +60,15 @@ Target hit_test(const App& a, float x, float y) {
       Rect tab = tab_rect(a, i);
       if (tab.contains(x, y)) { return {close_rect(tab).contains(x, y) ? Part::CloseTab : Part::Tab, i}; }
     }
+  }
+  if (is_search_tab(a)) {
+    if (int hit = project_search_hit(a, x, y); hit >= 0) { return {Part::ProjectSearch, hit}; }
+    if (x >= tab_bar_x(a) + 5 && on_track(a, false, x, y)) { return {Part::Bar, 0}; }
+    bool on_header = false;
+    if (int card = project_search_card_hit(a, x, y, on_header); card >= 0) {
+      return {on_header ? Part::SearchCard : Part::SearchCode, card};
+    }
+    return {};
   }
   if (int button = search_hit(a, x, y); button >= 0) { return {Part::Search, button}; }
   if (a.active >= 0 && x >= tab_bar_x(a) + 5) {
@@ -111,13 +120,21 @@ void draw_tabs(App& a) {
       a.gfx.draw_rect(tab.x, tab.y, tab.w, tab.h, theme::TAB_ACTIVE);
       hairline(a, tab.x, tab.y, 0, tab.h);
     }
+    bool search = a.tabs[i] == SEARCH_TAB;
     bool pinned = a.pinned.contains(a.tabs[i]);
-    a.gfx.push_clip(tab.x + 12, tab.y, tab.w - (pinned ? 58 : 42), tab.h);
-    a.gfx.draw_text(tab_label(tab_file(a, i).kind ? stem(tab_file(a, i).name) : tab_file(a, i).name), tab.x + 12, tab.y, 600, tab.h, 12.0f, i == a.active ? theme::TEXT : theme::MUTED);
+    std::wstring label = search ? L"Project Search" : tab_label(tab_file(a, i).kind ? stem(tab_file(a, i).name) : tab_file(a, i).name);
+    float text_x = tab.x + (search ? 32.0f : 12.0f);
+    float reserve = (search ? 20.0f : 0.0f) + (pinned ? 58.0f : 42.0f);
+    float clip_w = std::max(0.0f, tab.w - reserve);
+    if (search) {
+      a.gfx.draw_svg(a.icons.search.c_str(), tab.x + 12, tab.y + (tab.h - 14) * 0.5f, 14, i == a.active ? theme::TEXT : theme::MUTED);
+    }
+    a.gfx.push_clip(text_x, tab.y, clip_w, tab.h);
+    a.gfx.draw_text(label, text_x, tab.y, 600, tab.h, 12.0f, i == a.active ? theme::TEXT : theme::MUTED);
     a.gfx.pop_clip();
     if (pinned) {
-      float width = a.gfx.measure_text(tab_label(tab_file(a, i).kind ? stem(tab_file(a, i).name) : tab_file(a, i).name), 12.0f);
-      a.gfx.draw_svg(a.icons.pin.c_str(), tab.x + 18 + std::min(width, tab.w - 58), tab.y + 13, 12, theme::MUTED);
+      float width = a.gfx.measure_text(label, 12.0f);
+      a.gfx.draw_svg(a.icons.pin.c_str(), text_x + 6 + std::min(width, clip_w), tab.y + 13, 12, theme::MUTED);
     }
     if (hovered) {
       Rect close = close_rect(tab);
@@ -215,7 +232,10 @@ void draw_workspace(App& a) {
       draw_tree(a);
       hairline(a, a.sidebar_w, theme::BAR_H, 0, a.gfx.height_dip() - theme::BAR_H);
     }
-    if (a.active >= 0 && !a.loading) { draw_code(a); }
+    if (a.active >= 0 && !a.loading) {
+      if (is_search_tab(a)) { draw_project_search(a); }
+      else { draw_code(a); }
+    }
     draw_search(a);
   }
   Rect r = new_file_rect(a);
@@ -254,7 +274,8 @@ void draw_popup(App& a) {
   const wchar_t* file_items[] = {L"Open file", a.saving ? L"Saving\u2026" : L"Save as zip", L"Close"};
   bool pinned = a.popup == Popup::Tab && a.pinned.contains(a.tabs[a.popup_tab]);
   const wchar_t* tab_items[] = {L"Close", L"Close Right", L"Close Left", pinned ? L"Unpin tab" : L"Pin tab"};
-  const wchar_t** labels = a.popup == Popup::Tab ? tab_items : file_items;
+  const wchar_t* tree_items[] = {L"Search in files"};
+  const wchar_t** labels = a.popup == Popup::Tab ? tab_items : a.popup == Popup::Tree ? tree_items : file_items;
   float height = item_count(a) * ITEM_H;
   a.gfx.draw_rect(a.popup_x, a.popup_y, 170, height + 10, theme::HAIRLINE, 8);
   a.gfx.draw_rect(a.popup_x + 1, a.popup_y + 1, 168, height + 8, theme::BACKGROUND, 7);

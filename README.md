@@ -7,7 +7,7 @@ A fast Java decompiler written in C++, built on [Lattice](https://github.com/off
 * Decompiles `.jar` and `.class` files
 * File tree view
 * Syntax highlighting
-* ~~Search~~ (coming soon)
+* Search
 
 ## Main Page
 

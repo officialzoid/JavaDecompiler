@@ -11,6 +11,7 @@
 namespace {
 
 void select(App& a, int index) {
+  if (is_search_tab(a)) { a.ps.scroll_y = a.code_scroll; }
   a.code_scroll = 0.0f;
   a.show_code_scroll = false;
   a.anchor = a.caret = {};
@@ -22,12 +23,20 @@ void select(App& a, int index) {
   float left = a.active * theme::TAB_W;
   a.tab_scroll = std::clamp(a.tab_scroll, left + theme::TAB_W - tab_view_w(a), left);
   a.tab_scroll = std::clamp(a.tab_scroll, 0.0f, max_tab_scroll(a));
-  find_matches(a);
+  if (is_search_tab(a)) {
+    a.code_scroll = std::clamp(a.ps.scroll_y, 0.0f, max_scroll(a, false));
+    a.ps.scroll_y = a.code_scroll;
+  } else {
+    find_matches(a);
+  }
 }
 
 void open_source(App& a, int file) {
   SourceFile& source = a.project.files[file];
-  if (!source.loaded) { load_entry(a.project, source); }
+  if (!source.loaded) {
+    load_entry(a.project, source);
+    index_single_file(a, file);
+  }
   auto found = std::find(a.tabs.begin(), a.tabs.end(), file);
   if (found == a.tabs.end()) {
     a.tabs.push_back(file);
@@ -35,6 +44,40 @@ void open_source(App& a, int file) {
   } else {
     select(a, int(found - a.tabs.begin()));
   }
+}
+
+void open_project_search(App& a, const std::string& dir) {
+  if (a.project.files.empty()) { return; }
+  a.ps.fields[1] = widen(dir);
+  a.ps.anchor[1] = a.ps.caret[1] = int(a.ps.fields[1].size());
+  a.ps.scroll_x[1] = 0.0f;
+  if (!dir.empty()) { a.ps.filters_open = true; }
+  auto found = std::find(a.tabs.begin(), a.tabs.end(), SEARCH_TAB);
+  if (found == a.tabs.end()) {
+    a.tabs.push_back(SEARCH_TAB);
+    select(a, int(a.tabs.size()) - 1);
+  } else {
+    select(a, int(found - a.tabs.begin()));
+  }
+  a.ps.focus = 0;
+  a.ps.anchor[0] = 0;
+  a.ps.caret[0] = int(a.ps.fields[0].size());
+  if (!a.ps.fields[0].empty()) { run_project_search(a); }
+  a.dirty = true;
+}
+
+void jump_to_match(App& a, int file, int line, int from, int to) {
+  open_source(a, file);
+  float height = line_height(a);
+  float y = line * height;
+  a.code_scroll = std::clamp(y - view_h(a) * 0.4f, 0.0f, max_scroll(a, false));
+  float view = a.gfx.width_dip() - code_left(a) - 24;
+  float x0 = from * a.char_w, x1 = to * a.char_w;
+  if (x0 < a.code_scroll_x || x1 > a.code_scroll_x + view) {
+    a.code_scroll_x = std::clamp(x0 - view * 0.3f, 0.0f, max_scroll(a, true));
+  }
+  a.anchor = {line, from};
+  a.caret = {line, to};
 }
 
 void open_path(App& a, const std::wstring& path) {
@@ -62,6 +105,7 @@ void load(App& a, Project project) {
     return;
   }
   a.project = std::move(project);
+  reset_project_search(a);
   a.tabs.clear();
   a.pinned.clear();
   a.popup = Popup::None;
@@ -107,6 +151,7 @@ void close_project(App& a) {
   a.tabs.clear();
   a.pinned.clear();
   a.active = -1;
+  reset_project_search(a);
   close_search(a);
 }
 
@@ -116,6 +161,7 @@ void zoom(App& a, float zoom) {
   a.code_scroll *= line_height(a) / old_height;
   a.code_scroll_x *= line_height(a) / old_height;
   a.char_w = a.gfx.measure_text(std::wstring(100, L'0'), 12.5f * a.zoom, LatWeight::Regular, LatFont::Mono) / 100.0f;
+  a.ps.layout_zoom = 0.0f;
   a.dirty = true;
 }
 
@@ -136,6 +182,7 @@ void close_tabs(App& a, int from, int to, bool keep_pinned) {
   } else {
     select(a, int(found - a.tabs.begin()));
     a.code_scroll = scroll;
+    if (is_search_tab(a)) { a.ps.scroll_y = scroll; }
     a.anchor = anchor;
     a.caret = caret;
   }
@@ -176,6 +223,7 @@ void activate(App& a, Target t) {
     if (popup == Popup::Tab) { tab_action(a, t.tab); }
     a.popup = Popup::None;
     a.file_menu = false;
+    if (popup == Popup::Tree) { open_project_search(a, a.popup_dir); break; }
     if (popup != Popup::File) { break; }
     if (t.tab == 0) { show_open_dialog(a); }
     else if (t.tab == 1) { save_as_zip(a); }
@@ -196,6 +244,15 @@ void activate(App& a, Target t) {
     break;
   }
   case Part::Search: activate_search(a, t.tab); break;
+  case Part::ProjectSearch: activate_project_search(a, t.tab); break;
+  case Part::SearchCard: toggle_search_card(a, t.tab); break;
+  case Part::SearchCode: {
+    int file = -1, line = 0, from = 0, to = 0;
+    if (project_search_pick_line(a, t.tab, a.mouse_y, file, line, from, to)) {
+      jump_to_match(a, file, line, from, to);
+    }
+    break;
+  }
   default: break;
   }
   a.dirty = true;
@@ -298,6 +355,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (a->pressed.part == Part::Code) { drag_to(*a, position_at(*a, x, y)); }
     if (a->pressed.part == Part::Bar) { drag_bar(*a, a->pressed.tab, x, y); }
     if (a->pressed == Target{Part::Search, 0}) { press_search(*a, x, true); }
+    if (a->pressed.part == Part::ProjectSearch && (a->pressed.tab == 0 || a->pressed.tab == 7 || a->pressed.tab == 8)) {
+      press_project_search(*a, a->pressed.tab == 0 ? 0 : a->pressed.tab == 7 ? 1 : 2, x, true);
+    }
     if (a->hover.part == Part::Menu && a->file_menu && a->popup == Popup::None) { open_file_popup(*a); }
     if (a->popup == Popup::File && !drop_zone().contains(x, y)) { a->popup = Popup::None; }
     a->near_code_scroll = a->active >= 0 && y >= theme::TOP && x >= std::max(tab_bar_x(*a), a->gfx.width_dip() - 48.0f);
@@ -314,7 +374,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_SETCURSOR:
     if (LOWORD(lp) == HTCLIENT) {
-      SetCursor(LoadCursorW(nullptr, a->hover.part == Part::Splitter ? IDC_SIZEWE : a->hover.part == Part::Code || a->hover == Target{Part::Search, 0} ? IDC_IBEAM : IDC_ARROW));
+      bool ibeam = a->hover.part == Part::Code || a->hover == Target{Part::Search, 0} ||
+                   (a->hover.part == Part::ProjectSearch && (a->hover.tab == 0 || a->hover.tab == 7 || a->hover.tab == 8));
+      SetCursor(LoadCursorW(nullptr, a->hover.part == Part::Splitter ? IDC_SIZEWE : ibeam ? IDC_IBEAM : IDC_ARROW));
       return TRUE;
     }
     break;
@@ -329,6 +391,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SetFocus(hwnd);
     if (a->pressed.part == Part::Bar) { press_bar(*a, a->pressed.tab, x, y); }
     if (a->pressed == Target{Part::Search, 0}) { press_search(*a, x, wp & MK_SHIFT); }
+    if (a->pressed.part == Part::ProjectSearch && (a->pressed.tab == 0 || a->pressed.tab == 7 || a->pressed.tab == 8)) {
+      press_project_search(*a, a->pressed.tab == 0 ? 0 : a->pressed.tab == 7 ? 1 : 2, x, wp & MK_SHIFT);
+    } else if (a->pressed.part != Part::Bar) {
+      a->ps.focus = -1;
+    }
     if (a->pressed.part == Part::Code) {
       a->search_focus = false;
       DWORD now = GetTickCount();
@@ -355,6 +422,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       a->popup_tab = target.tab;
       a->popup_x = std::min(x, a->gfx.width_dip() - 178);
       a->popup_y = y;
+    } else if (sidebar_visible(*a) && x < a->sidebar_w && y >= theme::TREE_TOP &&
+               (target.part != Part::Row || a->rows[target.tab].file < 0)) {
+      a->popup = Popup::Tree;
+      a->popup_dir = target.part == Part::Row ? a->rows[target.tab].path : std::string();
+      a->popup_x = std::min(x, a->gfx.width_dip() - 178);
+      a->popup_y = std::min(y, a->gfx.height_dip() - 48);
     }
     a->dirty = true;
     return 0;
@@ -390,9 +463,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto scroll = [&](float& value, float max) { value = std::clamp(value - step, 0.0f, std::max(0.0f, max)); };
     if (sidebar_visible(*a) && px < a->sidebar_w && py > theme::BAR_H) { scroll(a->tree_scroll, a->rows.size() * theme::ROW_H - tree_h(*a)); }
     else if (py >= theme::BAR_H && py < theme::TOP && px >= tab_bar_x(*a)) { scroll(a->tab_scroll, max_tab_scroll(*a)); }
-    else if (a->active >= 0 && py >= theme::TOP && px >= tab_bar_x(*a)) {
+    else if (a->active >= 0 && py >= code_top(*a) && px >= tab_bar_x(*a)) {
       float max = max_scroll(*a, false);
       scroll(a->code_scroll, max);
+      if (is_search_tab(*a)) { a->ps.scroll_y = a->code_scroll; }
       if (max > 0) {
         a->show_code_scroll = true;
         SetTimer(hwnd, SCROLL_TIMER, SCROLL_HIDE_MS, nullptr);
@@ -402,9 +476,40 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_CHAR:
-    if (a->search_focus && GetKeyState(VK_CONTROL) >= 0) { search_char(*a, wchar_t(wp)); }
+    if (is_search_tab(*a) && a->ps.focus >= 0 && GetKeyState(VK_CONTROL) >= 0) { project_search_char(*a, wchar_t(wp)); }
+    else if (a->search_focus && GetKeyState(VK_CONTROL) >= 0) { search_char(*a, wchar_t(wp)); }
     return 0;
   case WM_KEYDOWN:
+    if (is_search_tab(*a)) {
+      bool ctrl = GetKeyState(VK_CONTROL) < 0;
+      bool shift = GetKeyState(VK_SHIFT) < 0;
+      if (wp == 'F' && ctrl) {
+        a->ps.focus = 0;
+        a->ps.anchor[0] = 0;
+        a->ps.caret[0] = int(a->ps.fields[0].size());
+        a->dirty = true;
+        return 0;
+      }
+      if (wp == VK_TAB && a->ps.focus >= 0) {
+        int next = a->ps.filters_open ? (a->ps.focus + (shift ? 2 : 1)) % 3 : 0;
+        a->ps.focus = next;
+        a->ps.anchor[next] = 0;
+        a->ps.caret[next] = int(a->ps.fields[next].size());
+        a->dirty = true;
+        return 0;
+      }
+      if (wp == VK_ESCAPE) {
+        a->ps.focus = -1;
+        a->popup = Popup::None;
+        a->file_menu = false;
+        a->dirty = true;
+        return 0;
+      }
+      if (a->ps.focus >= 0 && (!ctrl || wp == 'A' || wp == 'C' || wp == 'X' || wp == 'V')) {
+        project_search_key(*a, wp);
+        return 0;
+      }
+    }
     if (wp == VK_ESCAPE && a->search_open) { close_search(*a); }
     if (wp == 'F' && GetKeyState(VK_CONTROL) < 0) {
       open_search(*a);
@@ -445,6 +550,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         a->dirty = true;
       }
     }
+    if (wp == PS_TIMER) {
+      run_project_search(*a);
+    }
     if (wp == SCROLL_TIMER) {
       KillTimer(hwnd, SCROLL_TIMER);
       a->show_code_scroll = false;
@@ -479,6 +587,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       a->sidebar_w = std::clamp(a->sidebar_w, theme::MIN_SIDEBAR, std::max(theme::MIN_SIDEBAR, a->gfx.width_dip() * 0.6f));
       a->tab_scroll = std::clamp(a->tab_scroll, 0.0f, max_tab_scroll(*a));
       a->tree_scroll = std::clamp(a->tree_scroll, 0.0f, std::max(0.0f, a->rows.size() * theme::ROW_H - tree_h(*a)));
+      if (is_search_tab(*a)) {
+        a->code_scroll = std::clamp(a->code_scroll, 0.0f, max_scroll(*a, false));
+        a->ps.scroll_y = a->code_scroll;
+      }
       render(*a);
     }
     return 0;
@@ -514,7 +626,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
                load_asset(inst, 206), load_asset(inst, 207), load_asset(inst, 208), load_asset(inst, 209), load_asset(inst, 210),
                load_asset(inst, 211), load_asset(inst, 212), load_asset(inst, 213), load_asset(inst, 214),
                load_asset(inst, 215), load_asset(inst, 216), load_asset(inst, 217), load_asset(inst, 218),
-               load_asset(inst, 219), load_asset(inst, 220), load_asset(inst, 221), load_asset(inst, 222)};
+               load_asset(inst, 219), load_asset(inst, 220), load_asset(inst, 221), load_asset(inst, 222),
+               "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/></svg>",
+               "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 6h18\"/><path d=\"M7 12h10\"/><path d=\"M10 18h4\"/></svg>"};
   app.hwnd = CreateWindowExW(0, APP_NAME, APP_NAME, WS_OVERLAPPEDWINDOW,
                              CW_USEDEFAULT, CW_USEDEFAULT, 1000, 680, nullptr, nullptr, inst, nullptr);
   if (!app.hwnd) { return 1; }
