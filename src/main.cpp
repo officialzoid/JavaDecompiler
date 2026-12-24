@@ -14,11 +14,15 @@ void select(App& a, int index) {
   a.code_scroll = 0.0f;
   a.show_code_scroll = false;
   a.anchor = a.caret = {};
+  a.code_scroll_x = 0.0f;
+  a.matches.clear();
+  a.current = -1;
   if (a.tabs.empty()) { a.active = -1; return; }
   a.active = std::clamp(index, 0, int(a.tabs.size()) - 1);
   float left = a.active * theme::TAB_W;
   a.tab_scroll = std::clamp(a.tab_scroll, left + theme::TAB_W - tab_view_w(a), left);
   a.tab_scroll = std::clamp(a.tab_scroll, 0.0f, max_tab_scroll(a));
+  find_matches(a);
 }
 
 void open_source(App& a, int file) {
@@ -103,12 +107,14 @@ void close_project(App& a) {
   a.tabs.clear();
   a.pinned.clear();
   a.active = -1;
+  close_search(a);
 }
 
 void zoom(App& a, float zoom) {
   float old_height = line_height(a);
   a.zoom = std::clamp(zoom, 0.7f, 2.5f);
   a.code_scroll *= line_height(a) / old_height;
+  a.code_scroll_x *= line_height(a) / old_height;
   a.char_w = a.gfx.measure_text(std::wstring(100, L'0'), 12.5f * a.zoom, LatWeight::Regular, LatFont::Mono) / 100.0f;
   a.dirty = true;
 }
@@ -189,6 +195,7 @@ void activate(App& a, Target t) {
     a.tree_scroll = std::clamp(a.tree_scroll, 0.0f, std::max(0.0f, a.rows.size() * theme::ROW_H - tree_h(a)));
     break;
   }
+  case Part::Search: activate_search(a, t.tab); break;
   default: break;
   }
   a.dirty = true;
@@ -283,7 +290,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     a->hover = hit_test(*a, x, y);
     a->mouse_x = x;
     a->mouse_y = y;
-    if (a->pressed.part == Part::Code) { a->caret = position_at(*a, x, y); }
+    if (a->pressed.part == Part::Code) { drag_to(*a, position_at(*a, x, y)); }
+    if (a->pressed.part == Part::Bar) { drag_bar(*a, a->pressed.tab, x, y); }
+    if (a->pressed == Target{Part::Search, 0}) { press_search(*a, x, true); }
     if (a->hover.part == Part::Menu && a->file_menu && a->popup == Popup::None) { open_file_popup(*a); }
     if (a->popup == Popup::File && !drop_zone().contains(x, y)) { a->popup = Popup::None; }
     a->near_code_scroll = a->active >= 0 && y >= theme::TOP && x >= std::max(tab_bar_x(*a), a->gfx.width_dip() - 48.0f);
@@ -300,7 +309,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_SETCURSOR:
     if (LOWORD(lp) == HTCLIENT) {
-      SetCursor(LoadCursorW(nullptr, a->hover.part == Part::Splitter ? IDC_SIZEWE : a->hover.part == Part::Code ? IDC_IBEAM : IDC_ARROW));
+      SetCursor(LoadCursorW(nullptr, a->hover.part == Part::Splitter ? IDC_SIZEWE : a->hover.part == Part::Code || a->hover == Target{Part::Search, 0} ? IDC_IBEAM : IDC_ARROW));
       return TRUE;
     }
     break;
@@ -313,7 +322,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     a->dirty = true;
     SetCapture(hwnd);
     SetFocus(hwnd);
+    if (a->pressed.part == Part::Bar) { press_bar(*a, a->pressed.tab, x, y); }
+    if (a->pressed == Target{Part::Search, 0}) { press_search(*a, x, wp & MK_SHIFT); }
     if (a->pressed.part == Part::Code) {
+      a->search_focus = false;
       DWORD now = GetTickCount();
       a->clicks = now - a->click_time <= GetDoubleClickTime() ? a->clicks % 3 + 1 : 1;
       a->click_time = now;
@@ -352,6 +364,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     KillTimer(hwnd, DRAG_TIMER);
     a->pressed = {};
     return 0;
+  case WM_MOUSEHWHEEL:
+    a->code_scroll_x = std::clamp(a->code_scroll_x + GET_WHEEL_DELTA_WPARAM(wp) * 0.5f, 0.0f, max_scroll(*a, true));
+    a->dirty = true;
+    return 0;
   case WM_MOUSEWHEEL: {
     POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     ScreenToClient(hwnd, &pt);
@@ -361,11 +377,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     float step = GET_WHEEL_DELTA_WPARAM(wp) * 0.5f;
+    if ((GET_KEYSTATE_WPARAM(wp) & MK_SHIFT) && a->active >= 0) {
+      a->code_scroll_x = std::clamp(a->code_scroll_x - step, 0.0f, max_scroll(*a, true));
+      a->dirty = true;
+      return 0;
+    }
     auto scroll = [&](float& value, float max) { value = std::clamp(value - step, 0.0f, std::max(0.0f, max)); };
     if (sidebar_visible(*a) && px < a->sidebar_w && py > theme::BAR_H) { scroll(a->tree_scroll, a->rows.size() * theme::ROW_H - tree_h(*a)); }
     else if (py >= theme::BAR_H && py < theme::TOP && px >= tab_bar_x(*a)) { scroll(a->tab_scroll, max_tab_scroll(*a)); }
     else if (a->active >= 0 && py >= theme::TOP && px >= tab_bar_x(*a)) {
-      float max = tab_file(*a, a->active).lines.size() * line_height(*a) - view_h(*a);
+      float max = max_scroll(*a, false);
       scroll(a->code_scroll, max);
       if (max > 0) {
         a->show_code_scroll = true;
@@ -375,7 +396,19 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     a->dirty = true;
     return 0;
   }
+  case WM_CHAR:
+    if (a->search_focus && GetKeyState(VK_CONTROL) >= 0) { search_char(*a, wchar_t(wp)); }
+    return 0;
   case WM_KEYDOWN:
+    if (wp == VK_ESCAPE && a->search_open) { close_search(*a); }
+    if (wp == 'F' && GetKeyState(VK_CONTROL) < 0) {
+      open_search(*a);
+      return 0;
+    }
+    if (a->search_focus && (GetKeyState(VK_CONTROL) >= 0 || wp == 'A' || wp == 'C' || wp == 'X' || wp == 'V')) {
+      search_key(*a, wp);
+      return 0;
+    }
     if (wp == VK_ESCAPE) {
       a->popup = Popup::None;
       a->file_menu = false;
@@ -398,11 +431,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_TIMER:
     if (wp == DRAG_TIMER && a->pressed.part == Part::Code && a->active >= 0) {
-      float past = a->mouse_y < theme::TOP ? a->mouse_y - theme::TOP : std::max(0.0f, a->mouse_y - a->gfx.height_dip());
-      if (past != 0) {
-        float max = tab_file(*a, a->active).lines.size() * line_height(*a) - view_h(*a);
-        a->code_scroll = std::clamp(a->code_scroll + past * 0.5f, 0.0f, std::max(0.0f, max));
-        a->caret = position_at(*a, a->mouse_x, a->mouse_y);
+      float past = a->mouse_y < code_top(*a) ? a->mouse_y - code_top(*a) : std::max(0.0f, a->mouse_y - a->gfx.height_dip() + 8);
+      float side = a->mouse_x < code_left(*a) ? a->mouse_x - code_left(*a) : std::max(0.0f, a->mouse_x - a->gfx.width_dip() + 8);
+      if (past != 0 || side != 0) {
+        a->code_scroll = std::clamp(a->code_scroll + past * 0.5f, 0.0f, max_scroll(*a, false));
+        a->code_scroll_x = std::clamp(a->code_scroll_x + side * 0.5f, 0.0f, max_scroll(*a, true));
+        drag_to(*a, position_at(*a, a->mouse_x, a->mouse_y));
         a->dirty = true;
       }
     }
@@ -474,7 +508,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
   app.icons = {load_asset(inst, 201), load_asset(inst, 202), load_asset(inst, 203), load_asset(inst, 204), load_asset(inst, 205),
                load_asset(inst, 206), load_asset(inst, 207), load_asset(inst, 208), load_asset(inst, 209), load_asset(inst, 210),
                load_asset(inst, 211), load_asset(inst, 212), load_asset(inst, 213), load_asset(inst, 214),
-               load_asset(inst, 215), load_asset(inst, 216), load_asset(inst, 217), load_asset(inst, 218)};
+               load_asset(inst, 215), load_asset(inst, 216), load_asset(inst, 217), load_asset(inst, 218),
+               load_asset(inst, 219), load_asset(inst, 220), load_asset(inst, 221), load_asset(inst, 222)};
   app.hwnd = CreateWindowExW(0, APP_NAME, APP_NAME, WS_OVERLAPPEDWINDOW,
                              CW_USEDEFAULT, CW_USEDEFAULT, 1000, 680, nullptr, nullptr, inst, nullptr);
   if (!app.hwnd) { return 1; }

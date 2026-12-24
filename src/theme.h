@@ -15,6 +15,9 @@ constexpr LatColor PANEL = lat_rgb(0x121212);
 constexpr LatColor SYNTAX[] = {lat_rgb(0xBCBEC4), lat_rgb(0xCF8E6D), lat_rgb(0x6AAB73), lat_rgb(0x2AACB8),
                                lat_rgb(0x7A7E85), lat_rgb(0xB3AE60), lat_rgb(0x56A8F5), lat_rgb(0xC77DBB)};
 constexpr LatColor SELECTION = lat_rgb(0x214283);
+constexpr LatColor MATCH = lat_rgb(0x32593D);
+constexpr LatColor MATCH_CURRENT = lat_rgb(0x8A6A1F);
+constexpr float SEARCH_H = 76.0f;
 constexpr float RADIUS = 6.0f;
 constexpr float BAR_H = 38.0f;
 constexpr float CAPTION_W = 46.0f;

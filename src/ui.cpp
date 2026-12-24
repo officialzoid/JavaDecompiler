@@ -25,7 +25,7 @@ Rect new_file_rect(const App& a) {
   return {left + (a.gfx.width_dip() - left - 132) * 0.5f, (a.gfx.height_dip() - 36) * 0.5f, 132, 36};
 }
 float tree_h(const App& a) { return a.gfx.height_dip() - theme::TREE_TOP; }
-float view_h(const App& a) { return a.gfx.height_dip() - theme::TOP; }
+float view_h(const App& a) { return a.gfx.height_dip() - code_top(a); }
 
 Rect item_rect(const App& a, int i) { return {a.popup_x + 5, a.popup_y + 5 + i * ITEM_H, 160, ITEM_H}; }
 Rect drop_zone() { return {8, 6, 170, 38 + 3 * ITEM_H}; }
@@ -61,7 +61,12 @@ Target hit_test(const App& a, float x, float y) {
       if (tab.contains(x, y)) { return {close_rect(tab).contains(x, y) ? Part::CloseTab : Part::Tab, i}; }
     }
   }
-  if (a.active >= 0 && y >= theme::TOP && x >= tab_bar_x(a)) { return {Part::Code}; }
+  if (int button = search_hit(a, x, y); button >= 0) { return {Part::Search, button}; }
+  if (a.active >= 0 && x >= tab_bar_x(a) + 5) {
+    if (on_track(a, false, x, y)) { return {Part::Bar, 0}; }
+    if (on_track(a, true, x, y)) { return {Part::Bar, 1}; }
+  }
+  if (a.active >= 0 && y >= code_top(a) && x >= tab_bar_x(a)) { return {Part::Code}; }
   return {};
 }
 
@@ -170,25 +175,37 @@ void draw_code(App& a) {
   const auto& lines = tab_file(a, a.active).lines;
   float height = line_height(a);
   float gutter = 60 * a.zoom;
-  a.gfx.push_clip(left, theme::TOP, a.gfx.width_dip() - left, view_h(a));
-  draw_selection(a);
-  for (int i = int(a.code_scroll / height); i < int(lines.size()); ++i) {
-    float y = theme::TOP + i * height - a.code_scroll;
+  float top = code_top(a);
+  int first = int(a.code_scroll / height);
+  a.gfx.push_clip(left, top, gutter - 8 * a.zoom, view_h(a));
+  for (int i = first; i < int(lines.size()); ++i) {
+    float y = top + i * height - a.code_scroll;
     if (y > a.gfx.height_dip()) { break; }
     a.gfx.draw_text(std::to_wstring(i + 1), left, y, gutter - 16 * a.zoom, height, 12.0f * a.zoom, theme::MUTED,
                     LatWeight::Regular, LatAlign::Trailing, LatFont::Mono);
+  }
+  a.gfx.pop_clip();
+
+  float text_x = left + gutter - a.code_scroll_x;
+  a.gfx.push_clip(left + gutter - 4, top, a.gfx.width_dip() - left - gutter + 4, view_h(a));
+  for (int i = 0; i < int(a.matches.size()); ++i) {
+    const Match& m = a.matches[i];
+    float y = top + m.line * height - a.code_scroll;
+    if (y + height < top || y > a.gfx.height_dip()) { continue; }
+    a.gfx.draw_rect(text_x + m.from * a.char_w, y, (m.to - m.from) * a.char_w, height,
+                    i == a.current ? theme::MATCH_CURRENT : theme::MATCH, 3);
+  }
+  draw_selection(a);
+  for (int i = first; i < int(lines.size()); ++i) {
+    float y = top + i * height - a.code_scroll;
+    if (y > a.gfx.height_dip()) { break; }
     for (const Span& span : lines[i]) {
-      a.gfx.draw_text(span.text, left + gutter + span.column * a.char_w, y, 0, height, 12.5f * a.zoom,
+      a.gfx.draw_text(span.text, text_x + span.column * a.char_w, y, 0, height, 12.5f * a.zoom,
                       theme::SYNTAX[int(span.token)], LatWeight::Regular, LatAlign::Leading, LatFont::Mono);
     }
   }
-  float total = lines.size() * height;
-  if (total > view_h(a) && (a.show_code_scroll || a.near_code_scroll)) {
-    float thumb = std::max(24.0f, view_h(a) * view_h(a) / total);
-    float y = theme::TOP + (view_h(a) - thumb) * a.code_scroll / (total - view_h(a));
-    a.gfx.draw_rect(a.gfx.width_dip() - 6, y, 3, thumb, theme::MUTED.opacity(0.5f), 1.5f);
-  }
   a.gfx.pop_clip();
+  draw_bars(a);
 }
 
 void draw_workspace(App& a) {
@@ -199,6 +216,7 @@ void draw_workspace(App& a) {
       hairline(a, a.sidebar_w, theme::BAR_H, 0, a.gfx.height_dip() - theme::BAR_H);
     }
     if (a.active >= 0 && !a.loading) { draw_code(a); }
+    draw_search(a);
   }
   Rect r = new_file_rect(a);
   if (a.loading) {

@@ -8,7 +8,7 @@ LDFLAGS := -mwindows -static -static-libgcc -static-libstdc++ -L../lattice/build
 
 BUILD := build
 TARGET := $(BUILD)/JavaDecompiler.exe
-OBJS := $(addprefix $(BUILD)/,main.o ui.o selection.o highlight.o tree_sitter.o tree_sitter_java.o resources.o)
+OBJS := $(addprefix $(BUILD)/,main.o ui.o selection.o search.o scroll.o highlight.o tree_sitter.o tree_sitter_java.o resources.o)
 HDRS := $(wildcard src/*.h) ../lattice/include/lattice/lattice.h
 
 all: $(TARGET)

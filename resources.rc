@@ -18,3 +18,7 @@
 216 RCDATA "assets/icons/classAbstract.svg"
 217 RCDATA "assets/icons/exception.svg"
 218 RCDATA "assets/icons/pin.svg"
+219 RCDATA "assets/icons/case-sensitive.svg"
+220 RCDATA "assets/icons/whole-word.svg"
+221 RCDATA "assets/icons/regex.svg"
+222 RCDATA "assets/icons/chevron-left.svg"

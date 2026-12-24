@@ -17,7 +17,12 @@ struct Rect {
   bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-enum class Part { None, Menu, Back, Forward, Tab, CloseTab, Splitter, NewFile, Row, Item, Code };
+enum class Part { None, Menu, Back, Forward, Tab, CloseTab, Splitter, NewFile, Row, Item, Code, Search, Bar };
+struct Match {
+  int line = 0;
+  int from = 0;
+  int to = 0;
+};
 enum class Popup { None, File, Tab };
 constexpr UINT_PTR DRAG_TIMER = 2;
 
@@ -39,7 +44,7 @@ struct Target {
 
 struct Icons {
   std::string menu, back, forward, close, plus, file, folder, folder_open, right, down;
-  std::string klass, interface_type, enum_type, record, annotation, abstract_class, exception, pin;
+  std::string klass, interface_type, enum_type, record, annotation, abstract_class, exception, pin, match_case, whole_word, regex, left;
 };
 
 struct App {
@@ -55,6 +60,20 @@ struct App {
   int popup_tab = -1;
   std::set<int> pinned;
   Pos anchor;
+  Pos press;
+  bool search_open = false;
+  bool search_focus = false;
+  bool match_case = false;
+  bool whole_word = false;
+  bool use_regex = false;
+  bool bad_regex = false;
+  std::wstring query;
+  int query_anchor = 0;
+  int query_caret = 0;
+  std::vector<Match> matches;
+  int current = -1;
+  float code_scroll_x = 0.0f;
+  float grab = 0.0f;
   Pos caret;
   float mouse_x = 0.0f;
   float mouse_y = 0.0f;
@@ -102,3 +121,20 @@ void select_at(App& a, Pos pos, int clicks, bool extend);
 void select_all(App& a);
 void copy_selection(const App& a);
 void draw_selection(App& a);
+void drag_to(App& a, Pos pos);
+void set_clipboard(HWND hwnd, const std::wstring& text);
+float code_top(const App& a);
+float max_scroll(const App& a, bool horizontal);
+bool on_track(const App& a, bool horizontal, float x, float y);
+void press_bar(App& a, bool horizontal, float x, float y);
+void drag_bar(App& a, bool horizontal, float x, float y);
+void draw_bars(App& a);
+void find_matches(App& a);
+void open_search(App& a);
+void close_search(App& a);
+int search_hit(const App& a, float x, float y);
+void press_search(App& a, float x, bool extend);
+void activate_search(App& a, int i);
+void search_char(App& a, wchar_t c);
+void search_key(App& a, WPARAM key);
+void draw_search(App& a);
