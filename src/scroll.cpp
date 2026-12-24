@@ -2,6 +2,18 @@
 
 #include <algorithm>
 
+namespace {
+
+float track_start(const App& a, bool horizontal) { return horizontal ? tab_bar_x(a) : code_top(a); }
+
+float track_length(const App& a, bool horizontal) {
+  float end = horizontal ? a.gfx.width_dip() : a.gfx.height_dip();
+  float corner = horizontal && max_scroll(a, false) > 0 ? theme::SCROLL_W : 0.0f;
+  return end - track_start(a, horizontal) - corner;
+}
+
+}
+
 float code_top(const App& a) { return theme::TOP + (a.search_open ? theme::SEARCH_H : 0.0f); }
 
 float max_scroll(const App& a, bool horizontal) {
@@ -19,26 +31,25 @@ float max_scroll(const App& a, bool horizontal) {
 Rect thumb_rect(const App& a, bool horizontal) {
   float max = max_scroll(a, horizontal);
   if (max <= 0) { return {}; }
-  float start = horizontal ? code_left(a) : code_top(a);
-  float track = (horizontal ? a.gfx.width_dip() : a.gfx.height_dip()) - start - 18;
+  float start = track_start(a, horizontal);
+  float track = track_length(a, horizontal);
   float view = horizontal ? track : view_h(a);
   float size = std::max(32.0f, track * view / (view + max));
   float at = start + (track - size) * (horizontal ? a.code_scroll_x : a.code_scroll) / max;
-  if (horizontal) { return {at, a.gfx.height_dip() - 14, size, 6}; }
-  return {a.gfx.width_dip() - 14, at, 6, size};
+  if (horizontal) { return {at, a.gfx.height_dip() - theme::SCROLL_W + 1 / a.dpi, size, theme::SCROLL_W - 1 / a.dpi}; }
+  return {a.gfx.width_dip() - theme::SCROLL_W + 1 / a.dpi, at, theme::SCROLL_W - 1 / a.dpi, size};
 }
 
 bool on_track(const App& a, bool horizontal, float x, float y) {
   if (max_scroll(a, horizontal) <= 0) { return false; }
-  if (horizontal) { return x >= code_left(a) && y >= a.gfx.height_dip() - 18; }
-  return y >= code_top(a) && x >= a.gfx.width_dip() - 18;
+  if (horizontal) { return x >= tab_bar_x(a) && y >= a.gfx.height_dip() - theme::SCROLL_W; }
+  return y >= code_top(a) && x >= a.gfx.width_dip() - theme::SCROLL_W;
 }
 
 void drag_bar(App& a, bool horizontal, float x, float y) {
   Rect thumb = thumb_rect(a, horizontal);
-  float start = horizontal ? code_left(a) : code_top(a);
-  float track = (horizontal ? a.gfx.width_dip() : a.gfx.height_dip()) - start - 18;
-  float travel = std::max(1.0f, track - (horizontal ? thumb.w : thumb.h));
+  float start = track_start(a, horizontal);
+  float travel = std::max(1.0f, track_length(a, horizontal) - (horizontal ? thumb.w : thumb.h));
   float max = max_scroll(a, horizontal);
   float value = ((horizontal ? x : y) - a.grab - start) / travel * max;
   (horizontal ? a.code_scroll_x : a.code_scroll) = std::clamp(value, 0.0f, max);
@@ -54,12 +65,24 @@ void press_bar(App& a, bool horizontal, float x, float y) {
 }
 
 void draw_bars(App& a) {
+  float w = a.gfx.width_dip(), h = a.gfx.height_dip();
+  float line = 1 / a.dpi, size = theme::SCROLL_W;
+  bool vertical = max_scroll(a, false) > 0;
+  bool sideways = max_scroll(a, true) > 0;
+
+  if (sideways) {
+    a.gfx.draw_rect(tab_bar_x(a), h - size, w - tab_bar_x(a), size, theme::BACKGROUND);
+    a.gfx.draw_rect(tab_bar_x(a), h - size, w - tab_bar_x(a), line, theme::HAIRLINE);
+  }
+  if (vertical) {
+    a.gfx.draw_rect(w - size, code_top(a), size, h - code_top(a), theme::BACKGROUND);
+    a.gfx.draw_rect(w - size, code_top(a), line, h - code_top(a), theme::HAIRLINE);
+  }
+
   for (bool horizontal : {false, true}) {
-    bool dragging = a.pressed == Target{Part::Bar, int(horizontal)};
-    if (!horizontal && !dragging && !a.show_code_scroll && !a.near_code_scroll) { continue; }
     Rect r = thumb_rect(a, horizontal);
     if (r.w <= 0) { continue; }
-    bool hot = dragging || a.hover == Target{Part::Bar, int(horizontal)};
-    a.gfx.draw_rect(r.x, r.y, r.w, r.h, theme::MUTED.opacity(hot ? 0.8f : 0.45f), 3);
+    bool hot = a.pressed == Target{Part::Bar, int(horizontal)} || a.hover == Target{Part::Bar, int(horizontal)};
+    a.gfx.draw_rect(r.x, r.y, r.w, r.h, hot ? theme::SCROLL_HOVER : theme::SCROLL);
   }
 }

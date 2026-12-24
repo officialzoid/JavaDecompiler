@@ -257,7 +257,7 @@ void draw_popup(App& a) {
   const wchar_t** labels = a.popup == Popup::Tab ? tab_items : file_items;
   float height = item_count(a) * ITEM_H;
   a.gfx.draw_rect(a.popup_x, a.popup_y, 170, height + 10, theme::HAIRLINE, 8);
-  a.gfx.draw_rect(a.popup_x + 1, a.popup_y + 1, 168, height + 8, theme::PANEL, 7);
+  a.gfx.draw_rect(a.popup_x + 1, a.popup_y + 1, 168, height + 8, theme::BACKGROUND, 7);
   for (int i = 0; i < item_count(a); ++i) {
     Rect r = item_rect(a, i);
     bool enabled = item_enabled(a, i);

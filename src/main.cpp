@@ -206,6 +206,11 @@ LRESULT hit_frame(App& a, LPARAM lp) {
   ScreenToClient(a.hwnd, &pt);
   RECT rc;
   GetClientRect(a.hwnd, &rc);
+  float grip = 3 * a.dpi;
+  if (rc.right - pt.x > grip && rc.bottom - pt.y > grip &&
+      (on_track(a, false, pt.x / a.dpi, pt.y / a.dpi) || on_track(a, true, pt.x / a.dpi, pt.y / a.dpi))) {
+    return HTCLIENT;
+  }
   if (!IsZoomed(a.hwnd)) {
     int b = int(6 * a.dpi);
     int col = pt.x < b ? 0 : pt.x >= rc.right - b ? 2 : 1;
