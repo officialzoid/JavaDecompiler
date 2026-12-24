@@ -104,6 +104,20 @@ void draw_topbar(App& a) {
   hairline(a, 0, theme::BAR_H, a.gfx.width_dip(), 0);
 }
 
+std::pair<int, int> tab_group(const App& a, int i) {
+  int pinned_count = int(std::count_if(a.tabs.begin(), a.tabs.end(), [&](int f) { return a.pinned.contains(f); }));
+  if (a.pinned.contains(a.tabs[i])) { return {0, pinned_count - 1}; }
+  return {pinned_count, int(a.tabs.size()) - 1};
+}
+
+float dragged_tab_x(const App& a) {
+  auto [first, last] = tab_group(a, a.pressed.tab);
+  float start = tabs_x(a) - a.tab_scroll;
+  float min_x = start + first * theme::TAB_W;
+  float max_x = start + last * theme::TAB_W;
+  return std::clamp(a.mouse_x - a.tab_grab, min_x, max_x);
+}
+
 void draw_tabs(App& a) {
   float bar_x = tab_bar_x(a);
   float start = tabs_x(a);
@@ -112,11 +126,11 @@ void draw_tabs(App& a) {
   icon_button(a, forward_rect(a), a.icons.forward, Part::Forward, true);
   hairline(a, start, theme::BAR_H, 0, theme::BAR_H);
 
-  a.gfx.push_clip(start + 1, theme::BAR_H + 1, std::max(0.0f, view_w - 1), theme::BAR_H - 1);
-  for (int i = 0; i < int(a.tabs.size()); ++i) {
-    Rect tab = tab_rect(a, i);
-    bool hovered = (a.hover.part == Part::Tab || a.hover.part == Part::CloseTab) && a.hover.tab == i;
-    if (i == a.active) {
+  auto draw_tab = [&](int i, float x) {
+    Rect tab = {x, theme::BAR_H, theme::TAB_W, theme::BAR_H};
+    bool active = i == a.active;
+    bool hovered = !a.tab_dragging && (a.hover.part == Part::Tab || a.hover.part == Part::CloseTab) && a.hover.tab == i;
+    if (active) {
       a.gfx.draw_rect(tab.x, tab.y, tab.w, tab.h, theme::TAB_ACTIVE);
       hairline(a, tab.x, tab.y, 0, tab.h);
     }
@@ -127,10 +141,10 @@ void draw_tabs(App& a) {
     float reserve = (search ? 20.0f : 0.0f) + (pinned ? 58.0f : 42.0f);
     float clip_w = std::max(0.0f, tab.w - reserve);
     if (search) {
-      a.gfx.draw_svg(a.icons.search.c_str(), tab.x + 12, tab.y + (tab.h - 14) * 0.5f, 14, i == a.active ? theme::TEXT : theme::MUTED);
+      a.gfx.draw_svg(a.icons.search.c_str(), tab.x + 12, tab.y + (tab.h - 14) * 0.5f, 14, active ? theme::TEXT : theme::MUTED);
     }
     a.gfx.push_clip(text_x, tab.y, clip_w, tab.h);
-    a.gfx.draw_text(label, text_x, tab.y, 600, tab.h, 12.0f, i == a.active ? theme::TEXT : theme::MUTED);
+    a.gfx.draw_text(label, text_x, tab.y, 600, tab.h, 12.0f, active ? theme::TEXT : theme::MUTED);
     a.gfx.pop_clip();
     if (pinned) {
       float width = a.gfx.measure_text(label, 12.0f);
@@ -144,7 +158,14 @@ void draw_tabs(App& a) {
       a.gfx.draw_svg(a.icons.close.c_str(), close.x + 4, close.y + 4, 12, theme::MUTED);
     }
     hairline(a, tab.x + tab.w, tab.y, 0, tab.h);
+  };
+
+  int dragged = a.tab_dragging && a.pressed.part == Part::Tab ? a.pressed.tab : -1;
+  a.gfx.push_clip(start + 1, theme::BAR_H + 1, std::max(0.0f, view_w - 1), theme::BAR_H - 1);
+  for (int i = 0; i < int(a.tabs.size()); ++i) {
+    if (i != dragged) { draw_tab(i, tab_rect(a, i).x); }
   }
+  if (dragged >= 0) { draw_tab(dragged, dragged_tab_x(a)); }
   a.gfx.pop_clip();
   hairline(a, bar_x, theme::BAR_H * 2, a.gfx.width_dip() - bar_x, 0);
 }

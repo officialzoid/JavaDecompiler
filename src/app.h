@@ -138,6 +138,9 @@ struct App {
   bool near_code_scroll = false;
   bool loading = false;
   float tab_scroll = 0.0f;
+  bool tab_dragging = false;
+  float tab_drag_start_x = 0.0f;
+  float tab_grab = 0.0f;
   float sidebar_w = 260.0f;
   bool file_menu = false;
   Target hover;
@@ -205,3 +208,6 @@ void draw_project_search(App& a);
 std::wstring stem(const std::wstring& name);
 const std::string& kind_icon(const App& a, const std::string& kind);
 void hairline(App& a, float x, float y, float w, float h);
+Rect tab_rect(const App& a, int i);
+std::pair<int, int> tab_group(const App& a, int i);
+float dragged_tab_x(const App& a);

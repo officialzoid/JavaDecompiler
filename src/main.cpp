@@ -197,6 +197,31 @@ void toggle_pin(App& a, int tab) {
   a.active = int(std::find(a.tabs.begin(), a.tabs.end(), current) - a.tabs.begin());
 }
 
+void drag_tab(App& a, float x) {
+  if (a.pressed.part != Part::Tab || a.pressed.tab < 0 || a.pressed.tab >= int(a.tabs.size())) { return; }
+  if (!a.tab_dragging) {
+    if (std::fabs(x - a.tab_drag_start_x) <= 4.0f) { return; }
+    auto [first, last] = tab_group(a, a.pressed.tab);
+    if (first >= last) { return; }
+    a.tab_dragging = true;
+    select(a, a.pressed.tab);
+  }
+  auto [first, last] = tab_group(a, a.pressed.tab);
+  float start = tab_bar_x(a) + theme::TABS_X - a.tab_scroll;
+  float center = dragged_tab_x(a) + theme::TAB_W * 0.5f;
+  int target = std::clamp(int((center - start) / theme::TAB_W), first, last);
+  int from = a.pressed.tab;
+  if (target != from) {
+    if (from < target) {
+      std::rotate(a.tabs.begin() + from, a.tabs.begin() + from + 1, a.tabs.begin() + target + 1);
+    } else {
+      std::rotate(a.tabs.begin() + target, a.tabs.begin() + from, a.tabs.begin() + from + 1);
+    }
+    a.pressed.tab = target;
+    a.active = target;
+  }
+}
+
 void tab_action(App& a, int item) {
   int tab = a.popup_tab;
   if (item == 0) { close_tabs(a, tab, tab + 1, false); }
@@ -354,6 +379,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     a->mouse_y = y;
     if (a->pressed.part == Part::Code) { drag_to(*a, position_at(*a, x, y)); }
     if (a->pressed.part == Part::Bar) { drag_bar(*a, a->pressed.tab, x, y); }
+    if (a->pressed.part == Part::Tab) { drag_tab(*a, x); }
     if (a->pressed == Target{Part::Search, 0}) { press_search(*a, x, true); }
     if (a->pressed.part == Part::ProjectSearch && (a->pressed.tab == 0 || a->pressed.tab == 7 || a->pressed.tab == 8)) {
       press_project_search(*a, a->pressed.tab == 0 ? 0 : a->pressed.tab == 7 ? 1 : 2, x, true);
@@ -390,6 +416,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SetCapture(hwnd);
     SetFocus(hwnd);
     if (a->pressed.part == Part::Bar) { press_bar(*a, a->pressed.tab, x, y); }
+    if (a->pressed.part == Part::Tab) {
+      a->tab_dragging = false;
+      a->tab_drag_start_x = x;
+      a->tab_grab = x - tab_rect(*a, a->pressed.tab).x;
+      SetTimer(hwnd, DRAG_TIMER, 30, nullptr);
+    }
     if (a->pressed == Target{Part::Search, 0}) { press_search(*a, x, wp & MK_SHIFT); }
     if (a->pressed.part == Part::ProjectSearch && (a->pressed.tab == 0 || a->pressed.tab == 7 || a->pressed.tab == 8)) {
       press_project_search(*a, a->pressed.tab == 0 ? 0 : a->pressed.tab == 7 ? 1 : 2, x, wp & MK_SHIFT);
@@ -434,13 +466,18 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   case WM_LBUTTONUP: {
     Target pressed = a->pressed;
+    bool dragged = a->tab_dragging;
+    a->tab_dragging = false;
     ReleaseCapture();
-    if (pressed == hit_test(*a, x, y)) { activate(*a, pressed); }
+    if (!dragged && pressed == hit_test(*a, x, y)) { activate(*a, pressed); }
+    a->dirty = true;
     return 0;
   }
   case WM_CAPTURECHANGED:
     KillTimer(hwnd, DRAG_TIMER);
+    a->tab_dragging = false;
     a->pressed = {};
+    a->dirty = true;
     return 0;
   case WM_MOUSEHWHEEL:
     a->code_scroll_x = std::clamp(a->code_scroll_x + GET_WHEEL_DELTA_WPARAM(wp) * 0.5f, 0.0f, max_scroll(*a, true));
@@ -540,6 +577,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     MessageBoxW(hwnd, wp ? L"Project saved." : L"Could not save the zip.", APP_NAME, wp ? MB_ICONINFORMATION : MB_ICONERROR);
     return 0;
   case WM_TIMER:
+    if (wp == DRAG_TIMER && a->tab_dragging && a->pressed.part == Part::Tab) {
+      float left = tab_bar_x(*a) + theme::TABS_X + 12.0f;
+      float right = a->gfx.width_dip() - 12.0f;
+      float side = a->mouse_x < left ? a->mouse_x - left : std::max(0.0f, a->mouse_x - right);
+      if (side != 0) {
+        a->tab_scroll = std::clamp(a->tab_scroll + side * 0.5f, 0.0f, max_tab_scroll(*a));
+        drag_tab(*a, a->mouse_x);
+        a->dirty = true;
+      }
+    }
     if (wp == DRAG_TIMER && a->pressed.part == Part::Code && a->active >= 0) {
       float past = a->mouse_y < code_top(*a) ? a->mouse_y - code_top(*a) : std::max(0.0f, a->mouse_y - a->gfx.height_dip() + 8);
       float side = a->mouse_x < code_left(*a) ? a->mouse_x - code_left(*a) : std::max(0.0f, a->mouse_x - a->gfx.width_dip() + 8);
