@@ -404,7 +404,7 @@ void ensure_index(App& a) {
   a.ps.index.clear();
   a.ps.index.reserve(a.project.files.size());
   for (int i = 0; i < int(a.project.files.size()); ++i) {
-    if (a.project.files[i].loaded && !a.project.files[i].lines.empty()) {
+    if (a.project.files[i].loaded && !a.project.files[i].is_bytecode && !a.project.files[i].lines.empty()) {
       a.ps.index.push_back(build_indexed_file(a.project.files[i], i));
     }
   }
@@ -576,7 +576,7 @@ void index_single_file(App& a, int file) {
     if (f.file == file) { return; }
   }
   const SourceFile& src = a.project.files[file];
-  if (src.loaded && !src.lines.empty()) {
+  if (src.loaded && !src.is_bytecode && !src.lines.empty()) {
     a.ps.index.push_back(build_indexed_file(src, file));
   }
 }

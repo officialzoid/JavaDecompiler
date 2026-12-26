@@ -66,6 +66,55 @@ void open_project_search(App& a, const std::string& dir) {
   a.dirty = true;
 }
 
+struct BytecodeResult {
+  std::wstring input;
+  SourceFile file;
+  std::wstring error;
+};
+
+void open_bytecode(App& a) {
+  if (a.active < 0 || is_search_tab(a)) { return; }
+  const SourceFile& src = tab_file(a, a.active);
+  if (!src.kind || src.is_bytecode) { return; }
+  BytecodeTarget target = find_bytecode_target(src.path, src.lines, a.popup_pos.line);
+  if (target.binary_class.empty()) { return; }
+
+  for (int i = 0; i < int(a.tabs.size()); ++i) {
+    if (a.tabs[i] >= 0 && a.project.files[a.tabs[i]].is_bytecode &&
+        a.project.files[a.tabs[i]].path == target.key) {
+      select(a, i);
+      return;
+    }
+  }
+  for (int i = 0; i < int(a.project.files.size()); ++i) {
+    if (a.project.files[i].is_bytecode && a.project.files[i].path == target.key) {
+      a.tabs.push_back(i);
+      select(a, int(a.tabs.size()) - 1);
+      return;
+    }
+  }
+
+  std::thread([hwnd = a.hwnd, input = a.project.input, is_jar = a.project.is_jar, target = std::move(target)] {
+    auto res = std::make_unique<BytecodeResult>();
+    res->input = input;
+    std::string raw;
+    std::wstring err;
+    if (!load_bytecode(input, is_jar, target, raw, err)) {
+      res->error = std::move(err);
+    } else {
+      res->file.path = target.key;
+      res->file.name = L"Bytecode: " + target.subtitle;
+      res->file.subtitle = target.subtitle;
+      res->file.is_bytecode = true;
+      res->file.loaded = true;
+      highlight_bytecode(raw, res->file.lines);
+    }
+    if (PostMessageW(hwnd, BYTECODE_LOADED, 0, reinterpret_cast<LPARAM>(res.get()))) {
+      res.release();
+    }
+  }).detach();
+}
+
 void jump_to_match(App& a, int file, int line, int from, int to) {
   open_source(a, file);
   float height = line_height(a);
@@ -249,6 +298,7 @@ void activate(App& a, Target t) {
     a.popup = Popup::None;
     a.file_menu = false;
     if (popup == Popup::Tree) { open_project_search(a, a.popup_dir); break; }
+    if (popup == Popup::Code) { open_bytecode(a); break; }
     if (popup != Popup::File) { break; }
     if (t.tab == 0) { show_open_dialog(a); }
     else if (t.tab == 1) { save_as_zip(a); }
@@ -460,6 +510,12 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       a->popup_dir = target.part == Part::Row ? a->rows[target.tab].path : std::string();
       a->popup_x = std::min(x, a->gfx.width_dip() - 178);
       a->popup_y = std::min(y, a->gfx.height_dip() - 48);
+    } else if (target.part == Part::Code && a->active >= 0 && !is_search_tab(*a) &&
+               tab_file(*a, a->active).kind != nullptr && !tab_file(*a, a->active).is_bytecode) {
+      a->popup = Popup::Code;
+      a->popup_pos = position_at(*a, x, y);
+      a->popup_x = std::min(x, a->gfx.width_dip() - 178);
+      a->popup_y = std::min(y, a->gfx.height_dip() - 48);
     }
     a->dirty = true;
     return 0;
@@ -609,6 +665,28 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case DECOMPILED:
     load(*a, std::move(*std::unique_ptr<Project>(reinterpret_cast<Project*>(lp))));
     return 0;
+  case BYTECODE_LOADED: {
+    std::unique_ptr<BytecodeResult> res(reinterpret_cast<BytecodeResult*>(lp));
+    if (res->input != a->project.input) { return 0; }
+    if (!res->error.empty()) {
+      MessageBoxW(hwnd, res->error.c_str(), APP_NAME, MB_ICONERROR);
+      return 0;
+    }
+    for (int i = 0; i < int(a->tabs.size()); ++i) {
+      if (a->tabs[i] >= 0 && a->project.files[a->tabs[i]].is_bytecode &&
+          a->project.files[a->tabs[i]].path == res->file.path) {
+        select(*a, i);
+        a->dirty = true;
+        return 0;
+      }
+    }
+    int idx = int(a->project.files.size());
+    a->project.files.push_back(std::move(res->file));
+    a->tabs.push_back(idx);
+    select(*a, int(a->tabs.size()) - 1);
+    a->dirty = true;
+    return 0;
+  }
   case WM_DROPFILES: {
     HDROP drop = reinterpret_cast<HDROP>(wp);
     wchar_t path[MAX_PATH];

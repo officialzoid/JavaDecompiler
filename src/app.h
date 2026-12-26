@@ -66,7 +66,7 @@ struct ProjectSearch {
   float total_h = 0.0f;
   float layout_zoom = 0.0f;
 };
-enum class Popup { None, File, Tab, Tree };
+enum class Popup { None, File, Tab, Tree, Code };
 constexpr int SEARCH_TAB = -2;
 constexpr UINT_PTR DRAG_TIMER = 2;
 constexpr UINT_PTR PS_TIMER = 3;
@@ -76,6 +76,7 @@ struct Pos {
   int column = 0;
 };
 constexpr UINT ZIP_SAVED = WM_APP + 2;
+constexpr UINT BYTECODE_LOADED = WM_APP + 3;
 constexpr float ITEM_H = 30.0f;
 constexpr UINT DECOMPILED = WM_APP + 1;
 constexpr UINT_PTR SCROLL_TIMER = 1;
@@ -104,6 +105,7 @@ struct App {
   float popup_y = 34.0f;
   int popup_tab = -1;
   std::string popup_dir;
+  Pos popup_pos;
   ProjectSearch ps;
   std::set<int> pinned;
   Pos anchor;

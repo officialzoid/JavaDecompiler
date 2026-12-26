@@ -15,6 +15,8 @@ struct SourceFile {
   std::vector<Line> lines;
   const char* kind = nullptr;
   bool loaded = true;
+  bool is_bytecode = false;
+  std::wstring subtitle;
 };
 
 struct Project {
@@ -36,6 +38,14 @@ inline std::wstring widen(const std::string& s) {
   int size = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
   std::wstring out(size_t(size), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), size);
+  return out;
+}
+
+inline std::string narrow(const std::wstring& s) {
+  if (s.empty()) { return {}; }
+  int size = WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
+  std::string out(size_t(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), out.data(), size, nullptr, nullptr);
   return out;
 }
 
@@ -165,6 +175,7 @@ inline std::vector<TreeRow> build_tree(const Project& project, const std::set<st
   std::vector<TreeRow> rows;
   std::set<std::string> added;
   for (int index : order) {
+    if (project.files[index].is_bytecode) { continue; }
     const std::string& path = project.files[index].path;
     size_t from = 0;
     int depth = 0;
@@ -200,4 +211,139 @@ inline bool save_zip(const std::wstring& input, const std::wstring& target) {
   std::wstring command = vineflower_command(extract_vineflower(), input) + L" \"" + target + L"\"";
   return run_captured(command, output, exit_code) && exit_code == 0 &&
          GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+inline bool is_java_modifier(const std::string& tok) {
+  return tok == "public" || tok == "private" || tok == "protected" || tok == "static" ||
+         tok == "final" || tok == "abstract" || tok == "synchronized" || tok == "native" ||
+         tok == "strictfp" || tok == "default";
+}
+
+inline std::vector<std::string> split_param_list(const std::string& inside) {
+  std::vector<std::string> out;
+  int depth = 0;
+  size_t start = 0;
+  for (size_t i = 0; i <= inside.size(); ++i) {
+    char c = i < inside.size() ? inside[i] : ',';
+    if (c == '<') { ++depth; }
+    else if (c == '>' && depth > 0) { --depth; }
+    else if (c == ',' && depth == 0) {
+      std::string part = inside.substr(start, i - start);
+      if (part.find_first_not_of(" \t\r\n") != std::string::npos) {
+        out.push_back(simplify_java_type(part));
+      }
+      start = i + 1;
+    }
+  }
+  return out;
+}
+
+inline std::string extract_bytecode_member(const std::string& raw, const BytecodeTarget& target) {
+  if (target.method.empty() && !target.is_static_init) { return raw; }
+
+  auto lines = split_lines(raw);
+  std::vector<std::vector<std::string>> blocks;
+  for (size_t i = 0; i < lines.size(); ++i) {
+    const std::string& ln = lines[i];
+    if (ln.size() > 2 && ln[0] == ' ' && ln[1] == ' ' && ln[2] != ' ' && ln[2] != '}') {
+      std::vector<std::string> block;
+      block.push_back(ln);
+      while (i + 1 < lines.size()) {
+        const std::string& next = lines[i + 1];
+        if (!next.empty() && next[0] == '}') { break; }
+        if (next.size() > 2 && next[0] == ' ' && next[1] == ' ' && next[2] != ' ') { break; }
+        block.push_back(next);
+        ++i;
+      }
+      while (!block.empty() && block.back().empty()) { block.pop_back(); }
+      blocks.push_back(std::move(block));
+    }
+  }
+
+  int best_score = 0;
+  int best_idx = -1;
+  for (int i = 0; i < int(blocks.size()); ++i) {
+    std::string header = blocks[i][0].substr(2);
+    if (target.is_static_init) {
+      if (header == "static {};") { best_idx = i; best_score = 1000; break; }
+      continue;
+    }
+    size_t open = header.find('(');
+    if (open == std::string::npos) { continue; }
+    size_t close = header.find(')', open + 1);
+    if (close == std::string::npos) { continue; }
+
+    std::string before = header.substr(0, open);
+    std::string clean_before;
+    int angle = 0;
+    for (char c : before) {
+      if (c == '<') { ++angle; }
+      else if (c == '>' && angle > 0) { --angle; }
+      else if (angle == 0) { clean_before.push_back(c); }
+    }
+
+    std::vector<std::string> toks;
+    for (size_t p = 0; p < clean_before.size();) {
+      while (p < clean_before.size() && (clean_before[p] == ' ' || clean_before[p] == '\t')) { ++p; }
+      size_t q = p;
+      while (q < clean_before.size() && clean_before[q] != ' ' && clean_before[q] != '\t') { ++q; }
+      if (q > p) { toks.push_back(clean_before.substr(p, q - p)); }
+      p = q;
+    }
+    if (toks.empty()) { continue; }
+
+    bool is_ctor = true;
+    for (size_t t = 0; t + 1 < toks.size(); ++t) {
+      if (!is_java_modifier(toks[t])) { is_ctor = false; break; }
+    }
+    const std::string& name = toks.back();
+    if (target.is_constructor != is_ctor) { continue; }
+    if (!target.is_constructor && name != target.method) { continue; }
+
+    auto jp = split_param_list(header.substr(open + 1, close - open - 1));
+    int score = 0;
+    if (jp.size() == target.params.size()) {
+      score = 100;
+      for (size_t k = 0; k < jp.size(); ++k) {
+        if (jp[k] == target.params[k]) { score += 10; }
+      }
+    } else if (target.is_constructor && jp.size() > target.params.size() && jp.size() - target.params.size() <= 2) {
+      size_t off = jp.size() - target.params.size();
+      score = 50;
+      for (size_t k = 0; k < target.params.size(); ++k) {
+        if (jp[k + off] == target.params[k]) { score += 10; }
+      }
+    }
+    if (score > best_score) {
+      best_score = score;
+      best_idx = i;
+    }
+  }
+
+  if (best_idx < 0) { return raw; }
+  std::string out = "// " + target.binary_class + "\n";
+  for (const std::string& ln : blocks[best_idx]) {
+    out += (ln.size() >= 2 && ln[0] == ' ' && ln[1] == ' ') ? ln.substr(2) : ln;
+    out.push_back('\n');
+  }
+  return out;
+}
+
+inline bool load_bytecode(const std::wstring& input, bool is_jar, const BytecodeTarget& target,
+                          std::string& out, std::wstring& error) {
+  std::wstring command = is_jar
+      ? L"javap -cp \"" + input + L"\" -c -p -l \"" + widen(target.binary_class) + L"\""
+      : L"javap -c -p -l \"" + input + L"\"";
+  std::string output;
+  DWORD exit_code = 1;
+  if (!run_captured(command, output, exit_code)) {
+    error = L"Could not start javap. Make sure a JDK (17 or newer) is installed and on PATH.";
+    return false;
+  }
+  if (exit_code != 0 || output.empty()) {
+    error = L"Failed to read bytecode.\n\n" + widen(output.substr(0, 600));
+    return false;
+  }
+  out = extract_bytecode_member(output, target);
+  return true;
 }
