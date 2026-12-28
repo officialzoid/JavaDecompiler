@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Java Decompiler Logo">
+  <defs>
+    <clipPath id="borderClip">
+      <path
+        fill-rule="evenodd"
+        d="M 0 0 H 512 V 512 H 0 Z
+           M 32 32 V 480 H 480 V 32 Z"
+      />
+    </clipPath>
+
+    <linearGradient id="baseGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#087CFA" />
+      <stop offset="50%" stop-color="#FE315D" />
+      <stop offset="100%" stop-color="#F97A12" />
+    </linearGradient>
+
+    <linearGradient id="shardTopLeft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00B4FF" />
+      <stop offset="65%" stop-color="#5B5CFF" />
+      <stop offset="100%" stop-color="#A63EFF" stop-opacity="0.7" />
+    </linearGradient>
+
+    <linearGradient id="shardTopRight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFB11F" />
+      <stop offset="55%" stop-color="#FE4D2A" />
+      <stop offset="100%" stop-color="#FE2857" />
+    </linearGradient>
+
+    <linearGradient id="shardBottomRight" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#087CFA" />
+      <stop offset="100%" stop-color="#21D7A2" />
+    </linearGradient>
+
+    <linearGradient id="shardBottomLeft" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FE2857" />
+      <stop offset="100%" stop-color="#FF6B9D" stop-opacity="0.85" />
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="512" height="512" fill="#09090B" />
+
+  <g clip-path="url(#borderClip)">
+    <rect x="0" y="0" width="512" height="512" fill="url(#baseGrad)" />
+    <polygon points="0,0 350,0 190,340 0,430" fill="url(#shardTopLeft)" />
+    <polygon points="210,0 512,0 512,300 260,210" fill="url(#shardTopRight)" />
+    <polygon points="512,200 512,512 160,512 310,260" fill="url(#shardBottomRight)" />
+    <polygon points="0,250 300,340 215,512 0,512" fill="url(#shardBottomLeft)" />
+  </g>
+
+  <g fill="#FFFFFF" transform="translate(256, 256) scale(1.3) translate(-256, -256)">
+    <path
+      d="M 204 148
+         H 230
+         V 228
+         C 230 256, 212 270, 184 270
+         C 162 270, 146 258, 144 238
+         L 170 234
+         C 172 243, 177 246, 184 246
+         C 198 246, 204 238, 204 226
+         Z"
+    />
+
+    <path
+      fill-rule="evenodd"
+      d="M 256 148
+         H 294
+         C 326 148, 348 172, 348 206
+         C 348 240, 326 264, 294 264
+         H 256
+         Z
+         M 282 174
+         V 238
+         H 294
+         C 312 238, 322 226, 322 206
+         C 322 186, 312 174, 294 174
+         Z"
+    />
+
+    <rect x="144" y="346" width="112" height="22" />
+  </g>
+</svg>

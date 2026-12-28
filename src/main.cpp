@@ -743,6 +743,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
   wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = wnd_proc;
   wc.hInstance = inst;
+  wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+  wc.hIconSm = LoadIconW(inst, MAKEINTRESOURCEW(1));
   wc.lpszClassName = APP_NAME;
   RegisterClassExW(&wc);
 

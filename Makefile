@@ -25,7 +25,7 @@ $(BUILD)/tree_sitter.o: $(TS)/src/lib.c | $(BUILD)
 $(BUILD)/tree_sitter_java.o: third_party/tree-sitter-java/src/parser.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/resources.o: resources.rc assets/intervar.ttf assets/third_party/vineflower.jar $(wildcard assets/icons/*.svg) | $(BUILD)
+$(BUILD)/resources.o: resources.rc assets/icon.ico assets/intervar.ttf assets/third_party/vineflower.jar $(wildcard assets/icons/*.svg) | $(BUILD)
 	$(WINDRES) $< -O coff -o $@
 
 $(BUILD):
