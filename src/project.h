@@ -67,6 +67,19 @@ inline std::wstring extract_vineflower() {
   return written == size ? path : L"";
 }
 
+inline HANDLE process_job() {
+  static HANDLE job = [] {
+    HANDLE h = CreateJobObjectW(nullptr, nullptr);
+    if (h) {
+      JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = {};
+      info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+      SetInformationJobObject(h, JobObjectExtendedLimitInformation, &info, sizeof(info));
+    }
+    return h;
+  }();
+  return job;
+}
+
 inline bool run_captured(std::wstring command, std::string& output, DWORD& exit_code) {
   SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
   HANDLE read = nullptr, write = nullptr;
@@ -82,6 +95,7 @@ inline bool run_captured(std::wstring command, std::string& output, DWORD& exit_
   CloseHandle(write);
 
   if (started) {
+    if (HANDLE job = process_job()) { AssignProcessToJobObject(job, pi.hProcess); }
     char buffer[65536];
     DWORD got = 0;
     while (ReadFile(read, buffer, sizeof(buffer), &got, nullptr) && got > 0) { output.append(buffer, got); }
